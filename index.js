@@ -1,5 +1,6 @@
 const functions = require('@google-cloud/functions-framework')
-const { OpenAI } = require('openai')
+const { OpenAI, toFile } = require('openai')
+const { formidable } = require('formidable')
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -15,10 +16,31 @@ functions.http('openai-image', async (req, res) => {
     res.status(204).send('')
   } else {
     try {
-      const result = await openai.images.generate(req.body)
-      res.status(200).json(result.data)
+      if (req.headers['content-type'].startsWith('application/json')) {
+        const result = await openai.images.generate(req.body)
+        res.status(200).json(result.data)
+      } else {
+        const form = formidable({ multiples: true })
+
+        form.parse(req, async (_, fields, files) => {
+          const images = await Promise.all(
+            files.image.map((file) =>
+              toFile(file.filepath, file.originalFilename, {
+                type: file.mimetype,
+              }),
+            ),
+          )
+
+          const result = await openai.images.edit({
+            ...fields,
+            image: images,
+          })
+
+          res.status(200).json(result.data)
+        })
+      }
     } catch (error) {
-      res.status(500).json(error)
+      res.status(500).set('Content-Type', 'text/plain').send(String(error))
     }
   }
 })
